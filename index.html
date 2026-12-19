@@ -151,6 +151,18 @@
   .sheet h3{margin:0 0 12px; font-size:20px}
   .sheet ol{margin:0 0 16px; padding-left:22px; line-height:1.9}
   .sheet .ok{width:100%; border:0; background:var(--accent); color:#fff; font-weight:600; font-size:16px; padding:13px; border-radius:12px; cursor:pointer}
+  .credit{text-align:center; font-size:12px; color:var(--muted); margin:18px 8px 0}
+  .chg{border-radius:10px; padding:9px 12px; margin:8px 0}
+  .chg b{display:block; font-size:15px}
+  .chg span{font-size:13px}
+  .chg.ok{background:rgba(34,197,94,.13); color:#16a34a}
+  .chg.warn{background:rgba(245,158,11,.15); color:#d97706}
+  .chg.bad{background:rgba(239,68,68,.14); color:#dc2626}
+  .chgsum{font-size:13px; font-weight:600; margin-top:4px}
+  .chgsum.ok{color:#16a34a} .chgsum.warn{color:#d97706} .chgsum.bad{color:#dc2626}
+  .stops-t{border:0; background:transparent; color:var(--accent2); font-size:13px; padding:4px 0 0; cursor:pointer}
+  .stops{display:none; margin:4px 0 2px; font-size:13px; color:var(--muted)}
+  .stops.on{display:grid; grid-template-columns:44px 1fr; row-gap:2px}
 </style>
 </head>
 <body>
@@ -243,6 +255,7 @@
   <p class="upd">Ajoute un arrêt avec ☆ dans « Départs », et un trajet avec ☆ dans « Itinéraire ».</p>
 </section>
 
+<p class="credit">Données horaires : opentransportdata.swiss · Application non officielle, sans lien avec les TPG ni les CFF.</p>
 <nav>
   <button data-s="dep" class="on"><span class="i">🚏</span>Départs</button>
   <button data-s="trip"><span class="i">🧭</span>Itinéraire</button>
@@ -555,6 +568,28 @@
   }
 
   function walkMin(s) { return Math.max(1, Math.round(((s.arrival.arrivalTimestamp || 0) - (s.departure.departureTimestamp || 0)) / 60)); }
+
+  // Correspondances : temps restant entre l'arrivée d'un véhicule et le départ du suivant
+  function transfersOf(c) {
+    const secs = c.sections || [], out = [];
+    let prev = null, walk = 0;
+    secs.forEach((s, i) => {
+      if (!s.journey) { if (prev) walk += walkMin(s); return; }
+      if (prev) {
+        const arr = (prev.arrival.arrivalTimestamp || 0) + (prev.arrival.delay || 0) * 60;
+        const dep = (s.departure.departureTimestamp || 0) + (s.departure.delay || 0) * 60;
+        const gap = Math.round((dep - arr) / 60);
+        const spare = gap - walk;
+        out.push({ before: i, station: prev.arrival.station.name, gap, walk, platform: s.departure.platform,
+                   st: spare >= 3 ? 'ok' : spare >= 0 ? 'warn' : 'bad' });
+      }
+      prev = s; walk = 0;
+    });
+    return out;
+  }
+  const chgIco = { ok: '', warn: '⚠️ ', bad: '' };
+  const leftTxt = g => g <= 0 ? 'il ne te reste plus de temps' : `il te reste ${g} min`;
+
   function renderConn(c, i) {
     const f = firstRide(c);
     const depTs = f ? f.departure.departureTimestamp : c.from.departureTimestamp;
@@ -564,17 +599,42 @@
     const m = minsUntil(depTs) + delay;
     const inTxt = m <= 0 ? 'Maintenant' : m < 60 ? `dans ${m} min` : `dans ${Math.floor(m / 60)} h ${pad(m % 60)}`;
     const rides = (c.sections || []).map(s => s.journey ? ln(s.journey, true) : `<span class="ln sm walk">🚶 ${walkMin(s)}′</span>`).join('<span class="arrow">›</span>');
-    const steps = (c.sections || []).map(s => {
-      if (!s.journey) return `<div class="step"><div class="w" style="color:var(--muted)">🚶</div><div>À pied jusqu'à <b>${esc(s.arrival.station.name)}</b> <span class="sub">(${walkMin(s)} min)</span></div></div>`;
+    const tr = transfersOf(c);
+    const byIdx = {}; tr.forEach(t => byIdx[t.before] = t);
+
+    // Résumé dans la liste
+    let sum = '';
+    if (tr.length === 1) {
+      const t = tr[0];
+      sum = `<div class="chgsum ${t.st}">${chgIco[t.st]}Changement à ${esc(t.station)} · ${leftTxt(t.gap)}</div>`;
+    } else if (tr.length > 1) {
+      const worst = tr.reduce((a, b) => (b.gap - b.walk) < (a.gap - a.walk) ? b : a);
+      sum = `<div class="chgsum ${worst.st}">${chgIco[worst.st]}${tr.length} changements · le plus court : ${worst.gap <= 0 ? '0' : worst.gap} min à ${esc(worst.station)}</div>`;
+    }
+
+    const steps = (c.sections || []).map((s, idx) => {
+      if (!s.journey) return byIdx[idx + 1] || (c.sections[idx + 1] && byIdx[idx + 2]) ? '' :
+        `<div class="step"><div class="w" style="color:var(--muted)">🚶</div><div>À pied jusqu'à <b>${esc(s.arrival.station.name)}</b> <span class="sub">(${walkMin(s)} min)</span></div></div>`;
+      let chg = '';
+      const t = byIdx[idx];
+      if (t) {
+        const where = t.platform ? `jusqu'au quai ${esc(t.platform)}` : 'jusqu\'au départ suivant';
+        const walkTxt = t.walk ? `🚶 ${t.walk} min à pied ${where}` : (t.platform ? `Départ quai ${esc(t.platform)}` : 'Même arrêt');
+        chg = `<div class="chg ${t.st}"><b>${chgIco[t.st]}Changement · ${leftTxt(t.gap)}</b><span>${walkTxt}</span></div>`;
+      }
       const dd = s.departure.delay ? ` <span class="delay">+${s.departure.delay}′</span>` : '';
-      return `<div class="step"><div class="w">${hm(s.departure.departureTimestamp)}</div>
-        <div>${ln(s.journey, true)} <span class="sub">${kindIco(kind(s.journey.category))} direction ${esc(s.journey.to)}</span>${dd}<div><b>${esc(s.departure.station.name)}</b>${s.departure.platform ? ` <span class="sub">· quai ${esc(s.departure.platform)}</span>` : ''}</div></div>
-        <div class="w" style="color:var(--muted)">${hm(s.arrival.arrivalTimestamp)}</div><div><b>${esc(s.arrival.station.name)}</b>${s.arrival.platform ? ` <span class="sub">· quai ${esc(s.arrival.platform)}</span>` : ''}</div></div>`;
+      const pass = (s.journey.passList || []).slice(1, -1);
+      const stopsHtml = pass.length ? `<button class="stops-t" type="button">${pass.length} arrêt${pass.length > 1 ? 's' : ''} ▾</button>
+        <div class="stops">${pass.map(p => { const ts = p.departureTimestamp || p.arrivalTimestamp; return `<span>${ts ? hm(ts) : ''}</span><span>${esc(p.station && p.station.name || '')}</span>`; }).join('')}</div>` : '';
+      return `${chg}<div class="step"><div class="w">${hm(s.departure.departureTimestamp)}</div>
+        <div>${ln(s.journey, true)} <span class="sub">${kindIco(kind(s.journey.category))} direction ${esc(s.journey.to)}</span>${dd}<div><b>${esc(s.departure.station.name)}</b>${s.departure.platform ? ` <span class="sub">· quai ${esc(s.departure.platform)}</span>` : ''}</div>${stopsHtml}</div>
+        <div class="w" style="color:var(--muted)">${hm(s.arrival.arrivalTimestamp)}</div><div>Descendre à <b>${esc(s.arrival.station.name)}</b>${s.arrival.platform ? ` <span class="sub">· quai ${esc(s.arrival.platform)}</span>` : ''}</div></div>`;
     }).join('');
     return `<div class="card conn" data-i="${i}">
       <div class="top"><div class="tm">${hm(depTs)} → ${hm(arrTs)}</div><div class="in">${inTxt}</div></div>
-      <div class="meta">${dur} min · ${c.transfers ? c.transfers + ' correspondance' + (c.transfers > 1 ? 's' : '') : 'direct'}${delay ? ` · <span class="delay">⚠️ +${delay} min</span>` : ''}${f && f.departure.platform ? ` · quai ${esc(f.departure.platform)}` : ''}</div>
+      <div class="meta">${dur} min · ${c.transfers ? c.transfers + ' changement' + (c.transfers > 1 ? 's' : '') : 'direct'}${delay ? ` · <span class="delay">⚠️ +${delay} min</span>` : ''}${f && f.departure.platform ? ` · quai ${esc(f.departure.platform)}` : ''}</div>
       <div class="rides">${rides}</div>
+      ${sum}
       <div class="steps">${steps}</div></div>`;
   }
 
@@ -591,8 +651,18 @@
     html += list.length ? list.map(renderConn).join('')
       : `<div class="card empty">Aucun trajet ne part directement de cet arrêt.<br><br><button class="more" id="showall">Afficher tous les trajets</button></div>`;
     html += '<button class="more" id="later">Trajets plus tard ›</button>';
+    const keepOpen = new Set([...out.querySelectorAll('.conn.open')].map(el => el.dataset.i));
+    const keepStops = new Set([...out.querySelectorAll('.conn .stops.on')].map(el => el.closest('.conn').dataset.i + ':' + [...el.closest('.conn').querySelectorAll('.stops')].indexOf(el)));
     out.innerHTML = html;
-    out.querySelectorAll('.conn').forEach(el => el.addEventListener('click', () => el.classList.toggle('open')));
+    out.querySelectorAll('.conn').forEach(el => {
+      if (keepOpen.has(el.dataset.i)) el.classList.add('open');
+      el.querySelectorAll('.stops').forEach((l, k) => { if (keepStops.has(el.dataset.i + ':' + k)) { l.classList.add('on'); l.previousElementSibling.textContent = l.previousElementSibling.textContent.replace('▾', '▴'); } });
+    });
+    out.querySelectorAll('.conn').forEach(el => el.addEventListener('click', e => {
+      const b = e.target.closest('.stops-t');
+      if (b) { e.stopPropagation(); const l = b.nextElementSibling; const on = l.classList.toggle('on'); b.textContent = b.textContent.replace(on ? '▾' : '▴', on ? '▴' : '▾'); return; }
+      el.classList.toggle('open');
+    }));
     const sa = $('#showall'); if (sa) sa.addEventListener('click', () => { $('#direct').checked = false; renderTrip(); });
     $('#later').addEventListener('click', () => search(true));
     $('#trip-star').addEventListener('click', () => { toggleFavTrip({ from: tripState.from, to: tripState.to }); renderTrip(); });
