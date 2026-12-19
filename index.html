@@ -11,6 +11,7 @@
 <title>Trajets</title>
 <link rel="apple-touch-icon" href="trajets-icon.png">
 <link rel="icon" href="trajets-icon.png">
+<link rel="manifest" href="manifest.json">
 <style>
   :root{
     --bg:#0f1115; --card:#181b22; --card2:#20242d; --line:#2a2f3a;
@@ -133,9 +134,40 @@
   nav button .i{font-size:22px; line-height:1; filter:grayscale(1); opacity:.7}
   nav button.on{color:var(--accent2)}
   nav button.on .i{filter:none; opacity:1}
+
+  /* Bannière d'installation */
+  .install{display:none; align-items:center; gap:10px; background:var(--card); border:1px solid var(--line);
+    border-radius:var(--r); padding:10px 12px; margin-bottom:12px}
+  .install.on{display:flex}
+  .install img{width:40px; height:40px; border-radius:10px; flex:none}
+  .install .t{flex:1; min-width:0} .install .t b{display:block} .install .t span{font-size:13px; color:var(--muted)}
+  .install .ins-go{border:0; background:var(--accent); color:#fff; font-weight:600; font-size:15px;
+    padding:9px 14px; border-radius:10px; cursor:pointer; white-space:nowrap}
+  .install .x{border:0; background:transparent; color:var(--muted); font-size:20px; padding:4px 6px; cursor:pointer}
+  .sheet-bg{position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:100; display:none; align-items:flex-end; justify-content:center}
+  .sheet-bg.on{display:flex}
+  .sheet{background:var(--card); width:100%; max-width:520px; border-radius:20px 20px 0 0;
+    padding:20px 18px calc(env(safe-area-inset-bottom) + 20px)}
+  .sheet h3{margin:0 0 12px; font-size:20px}
+  .sheet ol{margin:0 0 16px; padding-left:22px; line-height:1.9}
+  .sheet .ok{width:100%; border:0; background:var(--accent); color:#fff; font-weight:600; font-size:16px; padding:13px; border-radius:12px; cursor:pointer}
 </style>
 </head>
 <body>
+
+<div class="install" id="install">
+  <img src="icon-192.png" alt="">
+  <div class="t"><b>Installer Trajets</b><span>Accès direct depuis ton écran d'accueil</span></div>
+  <button class="ins-go" id="install-go">Installer</button>
+  <button class="x" id="install-x" aria-label="Fermer">×</button>
+</div>
+<div class="sheet-bg" id="install-sheet">
+  <div class="sheet">
+    <h3>Ajouter Trajets à l'écran d'accueil</h3>
+    <ol id="install-steps"></ol>
+    <button class="ok" id="install-ok">Compris</button>
+  </div>
+</div>
 
 <!-- ============ DÉPARTS ============ -->
 <section class="screen on" id="sc-dep">
@@ -599,5 +631,42 @@
   }
 })();
 </script>
+<script>
+(() => {
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  let dismissed = false; try { dismissed = localStorage.getItem('tr_install_x') === '1'; } catch {}
+  const bar = document.getElementById('install'), sheet = document.getElementById('install-sheet');
+  if (standalone || dismissed) return;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const chromeIOS = /CriOS/.test(navigator.userAgent);
+  let promptEvt = null;
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); promptEvt = e; bar.classList.add('on'); });
+  addEventListener('appinstalled', () => bar.classList.remove('on'));
+  if (ios) bar.classList.add('on');
+  document.getElementById('install-go').addEventListener('click', async () => {
+    if (promptEvt) {
+      promptEvt.prompt();
+      const r = await promptEvt.userChoice.catch(() => null);
+      promptEvt = null;
+      if (r && r.outcome === 'accepted') bar.classList.remove('on');
+      return;
+    }
+    const steps = ios
+      ? (chromeIOS
+          ? ['Touche le bouton <b>Partager</b> ⬆️ en haut, dans la barre d\'adresse.', 'Choisis <b>Ajouter à l\'écran d\'accueil</b>.', 'Touche <b>Ajouter</b>.']
+          : ['Touche le bouton <b>Partager</b> ⬆️ en bas de l\'écran.', 'Fais défiler et choisis <b>Sur l\'écran d\'accueil</b>.', 'Touche <b>Ajouter</b>.'])
+      : ['Ouvre le menu <b>⋮</b> du navigateur.', 'Choisis <b>Installer l\'application</b> ou <b>Ajouter à l\'écran d\'accueil</b>.'];
+    document.getElementById('install-steps').innerHTML = steps.map(x => '<li>' + x + '</li>').join('');
+    sheet.classList.add('on');
+  });
+  document.getElementById('install-ok').addEventListener('click', () => sheet.classList.remove('on'));
+  sheet.addEventListener('click', e => { if (e.target === sheet) sheet.classList.remove('on'); });
+  document.getElementById('install-x').addEventListener('click', () => {
+    bar.classList.remove('on');
+    try { localStorage.setItem('tr_install_x', '1'); } catch {}
+  });
+})();
+</script>
+<script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));}</script>
 </body>
 </html>
